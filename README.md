@@ -156,3 +156,14 @@ Launcher code is MIT licensed. Game and mod artwork remains owned by its
 respective authors; `tools/extract_art.py` extracts it only on the local Mac.
 GZDoom, the games and every mod retain their own licenses. This project is
 not affiliated with their authors. Development used AI assistance.
+
+## Crash log
+
+The Files panel's **Keep a crash log** box is on unless you turn it off. When the game stops
+unexpectedly, a short log is saved in the collection folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
+
