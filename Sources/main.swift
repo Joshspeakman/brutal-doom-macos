@@ -183,7 +183,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func toggleCrashLog(_ sender: NSButton) { UserDefaults.standard.set(sender.state == .on, forKey: "crashLog") }
     /// The crash log: the report composed (after waiting for the system's summary of a crash on a signal), saved, shown.
     func showCrash(_ p: Process, game: Game, log: URL, started: Date) {
-        let status = p.terminationStatus, signalled = p.terminationReason == .uncaughtSignal
+        let status = p.terminationStatus, signalled = p.terminationReason == .uncaughtSignal, pid = p.processIdentifier
         let ended = signalled ? "crashed on signal \(status) (\(CrashLog.signals[status] ?? "signal"))" : "exit status \(status)"
         let info = Bundle.main.infoDictionary ?? [:]
         let build = "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
@@ -192,13 +192,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let errorLine = text.split(separator: "\n").last { $0.range(of: "error|fatal|crash", options: [.regularExpression, .caseInsensitive]) != nil }.map(String.init)
         let data = store.base
         DispatchQueue.global(qos: .userInitiated).async {
-            let system = signalled && status != SIGTERM && status != SIGKILL ? CrashLog.waitForSystemSummary(process: "gzdoom", since: started) : nil
+            let ips = signalled && status != SIGTERM && status != SIGKILL ? CrashLog.waitForIps(process: "gzdoom", pid: pid, since: started) : nil
             CrashLog.game = game.title
-            let report = CrashLog.compose(build: build, options: options, ended: ended, details: [errorLine ?? "", String(format: "Played: %.0f s", Date().timeIntervalSince(started))],
-                                          system: system, log: text)
+            let r = CrashLog.report(build: build, options: options, ended: ended, details: [errorLine ?? "", String(format: "Played: %.0f s", Date().timeIntervalSince(started))],
+                                    apple: ips.flatMap { CrashLog.appleText($0, version: build) }, log: text)
             DispatchQueue.main.async {
-                let file = CrashLog.save(report, data: data)
-                CrashLog.present(heading: "\(game.title) stopped unexpectedly.", text: report, why: errorLine ?? ended, file: file)
+                let file = CrashLog.save(r.full, data: data)
+                CrashLog.present(heading: "\(game.title) stopped unexpectedly.", text: r.full, why: errorLine ?? ended, file: file, start: r.start)
             }
         }
     }
