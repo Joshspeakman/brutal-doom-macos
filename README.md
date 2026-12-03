@@ -1,5 +1,7 @@
 # Brutal Doom Collection for macOS
 
+![Brutal Doom, native on Apple Silicon](media/hero.jpg)
+
 A native Apple Silicon launcher for a local GZDoom collection. Its game-art
 banner, metal buttons, gold trim, arrow selectors and settings panels match
 the other native Mac ports. It launches GZDoom directly; no Wine is used.
@@ -8,6 +10,13 @@ The launcher provides twelve game choices, per-game display and graphics
 settings, a controls reference, save-folder shortcuts and a guide. It returns
 after the game exits. Existing bindings and mod settings are preserved when
 changing launcher settings.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![The launch window](media/screenshots/screenshot-launcher.png) | ![Doom 2 entryway](media/screenshots/screenshot-01-doom-2-entryway.jpg) |
+| ![Doom 2 underhalls](media/screenshots/screenshot-02-doom-2-underhalls.jpg) |  |
 
 ## Requirements
 
@@ -77,6 +86,9 @@ cd brutal-doom-macos
 The installer builds and signs `~/Applications/Brutal Doom.app`, seeds missing
 catalog/default files, and extracts banner artwork locally from your game
 files. Artwork is optional; missing art falls back to the drawn theme.
+For Doom, Doom II, Doom 64, Wolfenstein 3D, Hexen and Chex Quest the launcher
+fetches the store banner art (Steam, LaunchBox) once into `~/Library/Caches`;
+offline, it shows the extracted title picture instead.
 Existing profiles, defaults and catalog entries are preserved. New built-in
 entries are appended when their IDs are absent from the installed catalog.
 A previous app
@@ -144,6 +156,18 @@ default files and separate save/config paths.
 ## License and credits
 
 Launcher code is MIT licensed. Game and mod artwork remains owned by its
-respective authors; `tools/extract_art.py` extracts it only on the local Mac.
+respective authors; `tools/extract_art.py` extracts it only on the local Mac,
+and store banner art is downloaded to the local Mac's cache, never shipped.
 GZDoom, the games and every mod retain their own licenses. This project is
 not affiliated with their authors. Development used AI assistance.
+
+## Crash log
+
+The Files panel's **Keep a crash log** box is on unless you turn it off. When the game stops
+unexpectedly, a short log is saved in the collection folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
+

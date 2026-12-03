@@ -1,4 +1,5 @@
 import AppKit
+import GameController
 
 final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store = CollectionStore(base: (ProcessInfo.processInfo.environment["BRUTAL_DOOM_DATA_DIR"] ?? Bundle.main.object(forInfoDictionaryKey: "BrutalDoomDataDirectory") as? String).map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Games/Brutal Doom"))
@@ -12,6 +13,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var section: String?
     var process: Process?
     var log: FileHandle?
+    /// Quick exit from a controller: View + Menu held 1.5 s ends the running game (GZDoom has no button combos to bind).
+    var quitWatch: Timer?, quitSince: Date?, quitRequested = false
     var gameButton: MetalButton!
     var gameVersion: NSTextField!
     var descriptionField: NSTextField!
@@ -23,6 +26,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        UserDefaults.standard.register(defaults: ["crashLog": true])   // the crash log (CrashLog.swift): on unless turned off
         let menu = NSMenu(), item = NSMenuItem()
         menu.addItem(item); item.submenu = NSMenu()
         item.submenu?.addItem(withTitle: "Quit Brutal Doom", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -32,6 +36,20 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard !games.isEmpty, Set(games.map(\.id)).count == games.count else { throw NSError(domain: "BrutalDoom", code: 2, userInfo: [NSLocalizedDescriptionKey: "The game catalog is empty or contains duplicate entries."]) }
             selected = games.firstIndex { $0.id == UserDefaults.standard.string(forKey: "lastGame") } ?? 0
             buildWindow(); refresh()
+            if ProcessInfo.processInfo.environment["BRUTAL_DOOM_QA_PLAY"] != nil {     // development: Play pressed once up
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.startGame(NSButton()) }
+            }
+            // BRUTAL_DOOM_LAUNCHER_SHOT=<png>: the window drawn to an image instead of shown (screenshots for the README)
+            if let shot = ProcessInfo.processInfo.environment["BRUTAL_DOOM_LAUNCHER_SHOT"] {
+                NSApp.setActivationPolicy(.accessory)
+                background.fetchNow = true
+                if let open = ProcessInfo.processInfo.environment["BRUTAL_DOOM_LAUNCHER_SECTION"] { showSection(open) }   // (a panel open)
+                let view = window.contentView!; view.layoutSubtreeIfNeeded()
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { NSApp.terminate(nil); return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
+                NSApp.terminate(nil); return
+            }
             window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         } catch { showError(error); NSApp.terminate(nil) }
     }
@@ -128,9 +146,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             p.addSubview(label(game.shortTitle, NSRect(x: 30, y: 83, width: 640, height: 26), size: 17, color: gold, bold: true))
             let actions = [("SAVED GAMES", "Open this game's saves in Finder"), ("GAME FOLDER", "Open the installed collection"), ("READ THE GUIDE", "Game details, controls and author documentation")]
             for (i, row) in actions.enumerated() {
-                _ = button(row.0, frame: NSRect(x: 30, y: 127 + i * 82, width: 250, height: 45), action: #selector(openFile), tag: i, parent: p)
-                p.addSubview(label(row.1, NSRect(x: 304, y: 138 + i * 82, width: 348, height: 38), size: 12, color: muted))
+                _ = button(row.0, frame: NSRect(x: 30, y: 120 + i * 66, width: 250, height: 45), action: #selector(openFile), tag: i, parent: p)
+                p.addSubview(label(row.1, NSRect(x: 304, y: 131 + i * 66, width: 348, height: 38), size: 12, color: muted))
             }
+            // the crash log (CrashLog.swift): the option, and what it keeps
+            let crash = NSButton(checkboxWithTitle: CrashLog.toggle, target: self, action: #selector(toggleCrashLog))
+            crash.state = UserDefaults.standard.bool(forKey: "crashLog") ? .on : .off; crash.frame = NSRect(x: 30, y: 318, width: 250, height: 22)
+            crash.font = .boldSystemFont(ofSize: 13); p.addSubview(crash)
+            p.addSubview(label(CrashLog.caption, NSRect(x: 30, y: 342, width: 640, height: 58), size: 11, color: muted))
         }
         window.recalculateKeyViewLoop()
     }
@@ -158,6 +181,28 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSWorkspace.shared.open(target)
         } catch { showError(error) }
     }
+    @objc func toggleCrashLog(_ sender: NSButton) { UserDefaults.standard.set(sender.state == .on, forKey: "crashLog") }
+    /// The crash log: the report composed (after waiting for the system's summary of a crash on a signal), saved, shown.
+    func showCrash(_ p: Process, game: Game, log: URL, started: Date) {
+        let status = p.terminationStatus, signalled = p.terminationReason == .uncaughtSignal, pid = p.processIdentifier
+        let ended = signalled ? "crashed on signal \(status) (\(CrashLog.signals[status] ?? "signal"))" : "exit status \(status)"
+        let info = Bundle.main.infoDictionary ?? [:]
+        let build = "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
+        let options = "\(game.id): " + summaries[0].stringValue + " · " + summaries[1].stringValue
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let errorLine = text.split(separator: "\n").last { $0.range(of: "error|fatal|crash", options: [.regularExpression, .caseInsensitive]) != nil }.map(String.init)
+        let data = store.base
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ips = signalled && status != SIGTERM && status != SIGKILL ? CrashLog.waitForIps(process: "gzdoom", pid: pid, since: started) : nil
+            CrashLog.game = game.title
+            let r = CrashLog.report(build: build, options: options, ended: ended, details: [errorLine ?? "", String(format: "Played: %.0f s", Date().timeIntervalSince(started))],
+                                    apple: ips.flatMap { CrashLog.appleText($0, version: build) }, log: text)
+            DispatchQueue.main.async {
+                let file = CrashLog.save(r.full, data: data)
+                CrashLog.present(heading: "\(game.title) stopped unexpectedly.", text: r.full, why: errorLine ?? ended, file: file, start: r.start)
+            }
+        }
+    }
     @objc func backOrQuit(_ sender: NSButton) {
         if section != nil {
             overlay?.removeFromSuperview(); overlay = nil; section = nil; main.isHidden = false; status.isHidden = false
@@ -180,12 +225,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let logURL = profile.appendingPathComponent("Last Run.log")
             if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
             let output = try FileHandle(forWritingTo: logURL); try output.truncate(atOffset: 0); log = output
+            let launchedAt = Date()
             let child = Process(); child.executableURL = executable; child.currentDirectoryURL = store.base; child.arguments = try store.arguments(game)
             child.standardOutput = output; child.standardError = output
             child.terminationHandler = { p in DispatchQueue.main.async {
                 try? output.close(); self.log = nil; self.process = nil
                 NSApp.unhide(nil); self.window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); self.refresh()
-                if p.terminationStatus != 0 {
+                self.quitWatch?.invalidate()
+                if p.terminationStatus != 0 && !self.quitRequested && UserDefaults.standard.bool(forKey: "crashLog") {
+                    self.showCrash(p, game: launchedGame, log: logURL, started: launchedAt)
+                } else if p.terminationStatus != 0 && !self.quitRequested {
                     let alert = NSAlert(); alert.messageText = "\(launchedGame.title) stopped unexpectedly"
                     alert.informativeText = "Its Last Run.log is in the game's profile folder."
                     alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Show Log")
@@ -194,6 +243,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }}
             process = child
             do { try child.run() } catch { process = nil; try? output.close(); log = nil; throw error }
+            if #available(macOS 11.3, *) { GCController.shouldMonitorBackgroundEvents = true }   // the game is frontmost; the launcher still sees the pad
+            quitRequested = false; quitSince = nil; quitWatch?.invalidate()
+            let started = Date(), qa = ProcessInfo.processInfo.environment["BRUTAL_DOOM_QA_QUIT"] == "hold"
+            quitWatch = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+                guard let self, let running = self.process, running.isRunning else { timer.invalidate(); return }
+                let held = GCController.controllers().contains { c in
+                    guard let g = c.extendedGamepad else { return false }
+                    return g.buttonMenu.isPressed && (g.buttonOptions?.isPressed ?? false)
+                } || (qa && Date().timeIntervalSince(started) >= 3)
+                if !held { self.quitSince = nil; return }
+                if self.quitSince == nil { self.quitSince = Date(); return }
+                if Date().timeIntervalSince(self.quitSince!) >= 1.5 { self.quitRequested = true; running.terminate(); timer.invalidate() }
+            }
             window.orderOut(nil); NSApp.hide(nil)
         } catch { showError(error) }
     }

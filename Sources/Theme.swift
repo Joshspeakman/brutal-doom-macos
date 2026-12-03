@@ -66,10 +66,29 @@ final class Panel: NSView {
         }
     }
 }
+/// Store artwork for the banner: fetched on first use into the user's Caches folder (nothing from the
+/// publishers ships in the app or the repository). `crop` is the part of the source shown, as fractions
+/// from the top-left, with the banner's 508:252 shape. Without it (offline, or a mod), the local title
+/// picture extracted at install is drawn instead.
+struct StoreArt { let url: String; let crop: NSRect }
+let storeArt: [String: StoreArt] = [
+    "doom": StoreArt(url: "https://cdn.cloudflare.steamstatic.com/steam/apps/2280/library_hero_2x.jpg", crop: NSRect(x: 0.06, y: 0.065, width: 0.425, height: 0.653)),
+    "doom2": StoreArt(url: "https://cdn.cloudflare.steamstatic.com/steam/apps/2300/library_hero_2x.jpg", crop: NSRect(x: 0.15, y: 0, width: 0.651, height: 1)),
+    "wolfenstein": StoreArt(url: "https://cdn.cloudflare.steamstatic.com/steam/apps/2270/library_hero_2x.jpg", crop: NSRect(x: 0.12, y: 0, width: 0.651, height: 1)),
+    "hexen": StoreArt(url: "https://cdn.cloudflare.steamstatic.com/steam/apps/2360/library_hero_2x.jpg", crop: NSRect(x: 0.15, y: 0, width: 0.651, height: 1)),
+    "doom64": StoreArt(url: "https://cdn.cloudflare.steamstatic.com/steam/apps/1148590/page_bg_raw.jpg", crop: NSRect(x: 0, y: 0.04, width: 1, height: 0.88)),
+    "chex": StoreArt(url: "https://images.launchbox-app.com/321e5834-2a62-4510-bdd4-4f9b7c421031.png", crop: NSRect(x: 0.015, y: 0.035, width: 0.97, height: 0.483)),
+    "chex3": StoreArt(url: "https://images.launchbox-app.com/321e5834-2a62-4510-bdd4-4f9b7c421031.png", crop: NSRect(x: 0.015, y: 0.035, width: 0.97, height: 0.483)),
+]
 final class Backdrop: NSView {
     let assets: URL
     var gameID = "doom2" { didSet { needsDisplay = true } }
     var images: [String: NSImage] = [:]
+    var fetching: Set<String> = []
+    /// Set for the offscreen screenshot: store art is fetched before drawing instead of in the background.
+    var fetchNow = false
+    /// The version in the folder name is the cache key: change it when the store art list changes.
+    let storeCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Brutal Doom/StoreArt-v1")
     init(frame: NSRect, assets: URL) { self.assets = assets; super.init(frame: frame) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { true }
@@ -77,6 +96,39 @@ final class Backdrop: NSView {
         if let image = images[name] { return image }
         let image = NSImage(contentsOf: assets.appendingPathComponent(name + ".png")); images[name] = image
         return image
+    }
+    func storeImage(_ name: String) -> NSImage? {
+        guard let entry = storeArt[name] else { return nil }
+        let file = storeCache.appendingPathComponent(name + "." + (entry.url as NSString).pathExtension)
+        if let image = images["store:" + name] { return image }
+        if let image = NSImage(contentsOf: file) { images["store:" + name] = image; return image }
+        guard !fetching.contains(name), let url = URL(string: entry.url) else { return nil }
+        fetching.insert(name)
+        let keep: (Data?) -> Void = { [weak self] data in
+            // Kept only when it decodes and carries the banner's 2x pixels (1016 x 504) in the cropped part.
+            guard let data = data, let rep = NSBitmapImageRep(data: data),
+                  CGFloat(rep.pixelsWide) * entry.crop.width >= 1016, CGFloat(rep.pixelsHigh) * entry.crop.height >= 504,
+                  let cache = self?.storeCache else { return }
+            try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        if fetchNow { keep(try? Data(contentsOf: url)); return NSImage(contentsOf: file) }
+        // Ephemeral: the cached file is the only copy kept on disk.
+        URLSession(configuration: .ephemeral).dataTask(with: url) { [weak self] data, response, _ in
+            keep((response as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
+            DispatchQueue.main.async { self?.needsDisplay = true }
+        }.resume()
+        return nil
+    }
+    /// Art drawn with its left edge faded out over 72 points, so it melts into the banner instead of a hard seam.
+    func fadingLeftEdge(at x: CGFloat, _ draw: () -> Void) {
+        let context = NSGraphicsContext.current
+        context?.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        draw()
+        context?.compositingOperation = .destinationOut
+        NSGradient(starting: .black, ending: .clear)!.draw(in: NSRect(x: x, y: 0, width: 72, height: 252), angle: 0)
+        context?.compositingOperation = .sourceOver
+        context?.cgContext.endTransparencyLayer()
     }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(white: 0.045, alpha: 1).setFill(); bounds.fill()
@@ -88,9 +140,25 @@ final class Backdrop: NSView {
         }
         let hero = NSRect(x: 0, y: 0, width: bounds.width, height: 252)
         NSGraphicsContext.saveGraphicsState(); NSBezierPath(rect: hero).addClip()
-        if let image = art(gameID == "pbmonsters" ? "doom2" : gameID) {
-            NSGraphicsContext.current?.imageInterpolation = .high
-            image.draw(in: NSRect(x: 272, y: -26, width: 510, height: 319), from: .zero, operation: .sourceOver, fraction: 0.92, respectFlipped: true, hints: nil)
+        let artName = gameID == "pbmonsters" ? "doom2" : gameID
+        NSGraphicsContext.current?.imageInterpolation = .high
+        if let image = storeImage(artName), let crop = storeArt[artName]?.crop {
+            let s = image.size   // the crop counts from the top; the image's own coordinates from the bottom
+            let from = NSRect(x: s.width * crop.minX, y: s.height * (1 - crop.maxY), width: s.width * crop.width, height: s.height * crop.height)
+            fadingLeftEdge(at: 272) { image.draw(in: NSRect(x: 272, y: 0, width: 508, height: 252), from: from, operation: .sourceOver, fraction: 0.92, respectFlipped: true, hints: nil) }
+        } else if let image = art(artName), image.size.width > 0, image.size.height > 0 {
+            // Never stretched: title pictures (16:10) and wide art fill the banner's 510 x 319 frame, cropped evenly;
+            // 4:3 title cards fit the visible banner's height, on its right.
+            let s = image.size, aspect = s.width / s.height
+            if aspect >= 1.5 {
+                let frame = NSRect(x: 272, y: -26, width: 510, height: 319), scale = max(frame.width / s.width, frame.height / s.height)
+                let w = frame.width / scale, h = frame.height / scale
+                fadingLeftEdge(at: 272) { image.draw(in: frame, from: NSRect(x: (s.width - w) / 2, y: (s.height - h) / 2, width: w, height: h), operation: .sourceOver, fraction: 0.92, respectFlipped: true, hints: nil) }
+            } else {
+                // The bottom tenth (fine print, bars) is left off so the card ends above the banner's rule.
+                let w = 252 * aspect / 0.9
+                fadingLeftEdge(at: 780 - w) { image.draw(in: NSRect(x: 780 - w, y: 0, width: w, height: 252), from: NSRect(x: 0, y: s.height * 0.1, width: s.width, height: s.height * 0.9), operation: .sourceOver, fraction: 0.92, respectFlipped: true, hints: nil) }
+            }
         }
         if gameID == "lambda" {
             ("λ" as NSString).draw(at: NSPoint(x: 480, y: -18), withAttributes: [.font: NSFont.systemFont(ofSize: 230, weight: .bold), .foregroundColor: NSColor.systemOrange.withAlphaComponent(0.65)])

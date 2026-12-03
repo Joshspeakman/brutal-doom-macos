@@ -5,9 +5,11 @@ xcode-select -p >/dev/null 2>&1 || { echo 'Install the Xcode Command Line Tools:
 mkdir -p build
 swiftc Sources/Model.swift Tests/ModelTests.swift -o build/model-tests
 build/model-tests
+swiftc -parse-as-library Sources/CrashLog.swift Tests/CrashLogTests.swift -o build/crash-log-tests
+build/crash-log-tests build
 app='build/Brutal Doom.app'
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O -target arm64-apple-macosx11.0 Sources/Model.swift Sources/Theme.swift Sources/main.swift -o "$app/Contents/MacOS/BrutalDoomLauncher"
+swiftc -O -target arm64-apple-macosx11.0 Sources/Model.swift Sources/Theme.swift Sources/CrashLog.swift Sources/main.swift -framework GameController -o "$app/Contents/MacOS/BrutalDoomLauncher"
 python3 - <<'PY'
 import plistlib
 from pathlib import Path
