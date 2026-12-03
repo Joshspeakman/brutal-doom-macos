@@ -42,6 +42,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // BRUTAL_DOOM_LAUNCHER_SHOT=<png>: the window drawn to an image instead of shown (screenshots for the README)
             if let shot = ProcessInfo.processInfo.environment["BRUTAL_DOOM_LAUNCHER_SHOT"] {
                 NSApp.setActivationPolicy(.accessory)
+                background.fetchNow = true
                 if let open = ProcessInfo.processInfo.environment["BRUTAL_DOOM_LAUNCHER_SECTION"] { showSection(open) }   // (a panel open)
                 let view = window.contentView!; view.layoutSubtreeIfNeeded()
                 guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { NSApp.terminate(nil); return }

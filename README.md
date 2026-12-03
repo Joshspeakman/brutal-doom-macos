@@ -86,6 +86,9 @@ cd brutal-doom-macos
 The installer builds and signs `~/Applications/Brutal Doom.app`, seeds missing
 catalog/default files, and extracts banner artwork locally from your game
 files. Artwork is optional; missing art falls back to the drawn theme.
+For Doom, Doom II, Doom 64, Wolfenstein 3D, Hexen and Chex Quest the launcher
+fetches the store banner art (Steam, LaunchBox) once into `~/Library/Caches`;
+offline, it shows the extracted title picture instead.
 Existing profiles, defaults and catalog entries are preserved. New built-in
 entries are appended when their IDs are absent from the installed catalog.
 A previous app
@@ -153,7 +156,8 @@ default files and separate save/config paths.
 ## License and credits
 
 Launcher code is MIT licensed. Game and mod artwork remains owned by its
-respective authors; `tools/extract_art.py` extracts it only on the local Mac.
+respective authors; `tools/extract_art.py` extracts it only on the local Mac,
+and store banner art is downloaded to the local Mac's cache, never shipped.
 GZDoom, the games and every mod retain their own licenses. This project is
 not affiliated with their authors. Development used AI assistance.
 
